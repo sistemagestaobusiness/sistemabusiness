@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAoVivo } from '../lib/vivo'
+import { useGravando } from '../lib/gravando'
 import { espacoId } from '../lib/espaco'
 import { dados, type Categoria, type Cliente } from '../lib/tipos'
 
@@ -26,8 +27,9 @@ function Clientes() {
   const [busca, setBusca] = useState('')
   const [situacao, setSituacao] = useState<'ATIVO' | 'ENCERRADO' | 'TODOS'>('ATIVO')
   const [msg, setMsg] = useState('')
-  const salvar = async (e: FormEvent) => {
-    e.preventDefault(); setMsg('')
+  const { gravando, gravar } = useGravando()
+  const salvar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const { id, ...campos } = f
     const limpo = Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, v === '' ? null : v])) as never
     const r = id ? await supabase.from('clientes').update(limpo).eq('id', id).select('id').single()
@@ -49,7 +51,7 @@ function Clientes() {
       if (n.error) { setMsg(n.error.message); return }
     }
     setF(VAZIO); setMsg(arquivada ? 'Salvo. A linha do cliente saiu do fluxo.' : linhas.length ? 'Salvo.' : 'Salvo. O cliente ganhou a linha dele no fluxo (seção Clientes).')
-  }
+  }) }
   const lista = (clientes.dados ?? []).filter((c) => c.nome.toLowerCase().includes(busca.toLowerCase())
     && (situacao === 'TODOS' || c.situacao === situacao))
   return (
@@ -84,7 +86,7 @@ function Clientes() {
           <option value="ATIVO">Ativo</option><option value="ENCERRADO">Encerrado</option></select></label>
         <label>Observação<input value={f.obs ?? ''} onChange={(e) => setF({ ...f, obs: e.target.value })} /></label>
         {msg && <p className="sub">{msg}</p>}
-        <div className="acoes">{f.id && <button type="button" className="link" onClick={() => setF(VAZIO)}>Novo</button>}<button>Salvar</button></div>
+        <div className="acoes">{f.id && <button type="button" className="link" onClick={() => setF(VAZIO)}>Novo</button>}<button disabled={gravando}>{gravando ? 'Salvando…' : 'Salvar'}</button></div>
       </form>
     </div>
   )
@@ -116,7 +118,8 @@ function Linhas() {
     await alterar(c, { ordem: o.ordem }); await alterar(o, { ordem: c.ordem })
   }
   const fimDaSecao = (tipo: string, secao: string) => Math.max(0, ...lista.filter((x) => x.tipo === tipo && x.secao === secao).map((x) => x.ordem)) + 1
-  const salvarEdicao = async (c: Categoria) => {
+  const { gravando, gravar } = useGravando()
+  const salvarEdicao = (c: Categoria) => gravar(async () => {
     if (!ed || !ed.nome.trim()) return
     setMsg('')
     const campos: Partial<Categoria> = { nome: ed.nome.trim(), secao: ed.secao }
@@ -127,14 +130,14 @@ function Linhas() {
     if (error) { setMsg(error.message); return }
     if (!data?.length) { setMsg('Outra pessoa alterou esta linha antes. Confira os dados atualizados e edite de novo.'); return }
     setEd(null)
-  }
-  const criar = async (e: FormEvent) => {
-    e.preventDefault(); setMsg('')
+  })
+  const criar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const ordem = fimDaSecao(nova.tipo, nova.secao)
     const { error } = await supabase.from('categorias').insert({ ...nova, ordem, espaco_id: espacoId() } as never)
     if (error) { setMsg(error.message); return }
-    setNova({ ...nova, nome: '' })
-  }
+    setNova((x) => ({ ...x, nome: '' }))
+  }) }
   return (
     <div>
       <p className="sub">Linha arquivada sai da tela de fluxo, mas os lançamentos dela continuam no saldo: no fluxo eles aparecem somados na linha “Arquivadas (somadas)”. Cliente marcado como encerrado arquiva a linha dele sozinho.</p>
@@ -144,7 +147,7 @@ function Linhas() {
         <label>Nova linha<input value={nova.nome} onChange={(e) => setNova({ ...nova, nome: e.target.value })} required /></label>
         <label>Tipo<select value={nova.tipo} onChange={(e) => { const tipo = e.target.value as Categoria['tipo']; setNova({ ...nova, tipo, secao: SECOES[tipo][0] }) }}><option value="ENTRADA">Entrada</option><option value="SAIDA">Pagamento</option></select></label>
         <label>Seção<select value={nova.secao} onChange={(e) => setNova({ ...nova, secao: e.target.value })}>{SECOES[nova.tipo].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
-        <button>Adicionar</button>
+        <button disabled={gravando}>{gravando ? 'Adicionando…' : 'Adicionar'}</button>
       </form>
       <div className="tabela">
         <table>
@@ -160,7 +163,7 @@ function Linhas() {
                     {SECOES[c.tipo].map((s) => <option key={s} value={s}>{s}</option>)}
                   </select></td>
                   <td colSpan={2} />
-                  <td><button className="link" onClick={() => salvarEdicao(c)}>salvar</button> <button className="link" onClick={() => setEd(null)}>cancelar</button></td>
+                  <td><button className="link" onClick={() => salvarEdicao(c)} disabled={gravando}>{gravando ? 'salvando…' : 'salvar'}</button> <button className="link" onClick={() => setEd(null)}>cancelar</button></td>
                 </tr>
               ) : (
               <tr key={c.id} className={c.arquivada ? 'arquivada' : ''}>

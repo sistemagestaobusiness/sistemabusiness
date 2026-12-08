@@ -7,6 +7,7 @@ import { dataBR, diasDoMes, isoDia, lerValor, moeda } from '../lib/formato'
 import { dados, todas, type Categoria, type Lancamento } from '../lib/tipos'
 import { feriado, fimDeSemana, proximoDiaUtil, siglaDia } from '../lib/feriados'
 import { useFundo } from '../lib/fundo'
+import { useGravando } from '../lib/gravando'
 
 // sábado, domingo e feriado ficam com a coluna cinza (o banco não compensa nesses dias)
 const classeDia = (d: string) => (feriado(d) ? 'feriado' : fimDeSemana(d) ? 'fds' : '')
@@ -409,8 +410,9 @@ function JanelaCelula({ categoria, dia: diaFixo, mes, lancamentos, fechar }: Pro
   const limpar = () => { setEditando(null); setData(diaPadrao); setValor(''); setDescricao(''); setMsg('') }
   const [ano, m] = (mes ?? '').split('-').map(Number)
 
-  const salvar = async (e: FormEvent) => {
-    e.preventDefault()
+  const { gravando, gravar } = useGravando()
+  const salvar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const v = lerValor(valor)
     if (!v) { setMsg('Valor inválido.'); return }
     if (editando) {
@@ -424,12 +426,14 @@ function JanelaCelula({ categoria, dia: diaFixo, mes, lancamentos, fechar }: Pro
       if (error) { setMsg(error.message); return }
     }
     fechar() // salvou: fecha e volta para a grade
-  }
-  const excluir = async (l: Lancamento) => {
-    if (!confirm('Mandar este lançamento para a lixeira?')) return
-    const { error } = await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).eq('id', l.id).eq('versao', l.versao)
-    if (error) setMsg(error.message)
-    if (editando?.id === l.id) limpar()
+  }) }
+  const excluir = (l: Lancamento) => {
+    if (gravando || !confirm('Mandar este lançamento para a lixeira?')) return
+    gravar(async () => {
+      const { error } = await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).eq('id', l.id).eq('versao', l.versao)
+      if (error) setMsg(error.message)
+      if (editando?.id === l.id) limpar()
+    })
   }
 
   return (
@@ -448,7 +452,7 @@ function JanelaCelula({ categoria, dia: diaFixo, mes, lancamentos, fechar }: Pro
                 <span className="desc">{l.descricao || '—'}</span>
                 <span className={`status s-${l.status.toLowerCase()}`}>{l.status.toLowerCase()}</span>
                 <button className="link" onClick={() => editar(l)}>editar</button>
-                <button className="link" onClick={() => excluir(l)}>excluir</button>
+                <button className="link" onClick={() => excluir(l)} disabled={gravando}>excluir</button>
               </li>
             ))}
           </ul>
@@ -466,7 +470,7 @@ function JanelaCelula({ categoria, dia: diaFixo, mes, lancamentos, fechar }: Pro
           </label>
           {status === 'PREVISTO' && proximoDiaUtil(dia) !== dia && <p className="sub">Previsto em dia sem compensação: vai para {dataBR(proximoDiaUtil(dia))}, o próximo dia útil.</p>}
           {msg && <p className="aviso">{msg}</p>}
-          <div className="acoes">{editando && <button type="button" className="link" onClick={limpar}>Cancelar edição</button>}<button>Salvar</button></div>
+          <div className="acoes">{editando && <button type="button" className="link" onClick={limpar}>Cancelar edição</button>}<button disabled={gravando}>{gravando ? 'Salvando…' : 'Salvar'}</button></div>
         </form>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { espacoId } from '../lib/espaco'
 import { dataBR, isoDia, lerValor, moeda } from '../lib/formato'
 import { proximoDiaUtil } from '../lib/feriados'
 import { useFundo } from '../lib/fundo'
+import { useGravando } from '../lib/gravando'
 import { dados, todas, type Categoria, type Lancamento, type Recorrencia, type Status } from '../lib/tipos'
 
 export function Lancamentos() {
@@ -115,8 +116,9 @@ function JanelaLancamento({ original, cats, fechar }: { original: Lancamento | n
   const [msg, setMsg] = useState('')
   const mudarData = (d: string) => { setData(d); if (!mexeuStatus) setStatus(d <= hojeIso ? 'REALIZADO' : 'PREVISTO') }
 
-  const salvar = async (e: FormEvent) => {
-    e.preventDefault(); setMsg('')
+  const { gravando, gravar } = useGravando()
+  const salvar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const v = lerValor(valor)
     if (!data || !categoria) { setMsg('Preencha a data e a linha do fluxo.'); return }
     if (!v) { setMsg('Valor inválido.'); return }
@@ -130,14 +132,16 @@ function JanelaLancamento({ original, cats, fechar }: { original: Lancamento | n
       if (error) { setMsg(error.message); return }
     }
     fechar()
-  }
-  const excluir = async () => {
-    if (!original || !confirm('Mandar este lançamento para a lixeira?')) return
+  }) }
+  const excluir = () => {
+    if (gravando || !original || !confirm('Mandar este lançamento para a lixeira?')) return
+    gravar(async () => {
     const { data: r, error } = await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() })
       .eq('id', original.id).eq('versao', original.versao).select('id')
     if (error) { setMsg(error.message); return }
     if (!r?.length) { setMsg('Esse lançamento foi alterado por outra pessoa. Feche e confira antes de excluir.'); return }
     fechar()
+    })
   }
 
   return (
@@ -157,7 +161,7 @@ function JanelaLancamento({ original, cats, fechar }: { original: Lancamento | n
           </label>
           {status === 'PREVISTO' && data && proximoDiaUtil(data) !== data && <p className="sub">Previsto em dia sem compensação: vai para {dataBR(proximoDiaUtil(data))}, o próximo dia útil.</p>}
           {msg && <p className="aviso">{msg}</p>}
-          <div className="acoes">{original && <button type="button" className="link perigo" onClick={excluir}>Excluir</button>}<button>Salvar</button></div>
+          <div className="acoes">{original && <button type="button" className="link perigo" onClick={excluir} disabled={gravando}>Excluir</button>}<button disabled={gravando}>{gravando ? 'Salvando…' : 'Salvar'}</button></div>
         </form>
       </div>
     </div>
@@ -183,8 +187,9 @@ function AjusteMassa({ ids, cats, total, limpar }: { ids: number[]; cats: Catego
   const [acao, setAcao] = useState<'valor' | 'percentual' | 'dias' | 'categoria' | 'status'>('valor')
   const [v, setV] = useState('')
   const [msg, setMsg] = useState('')
-  const aplicar = async (e: FormEvent) => {
-    e.preventDefault(); setMsg('')
+  const { gravando, gravar } = useGravando()
+  const aplicar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const p: Record<string, unknown> = { p_ids: ids }
     if (acao === 'valor') { const n = lerValor(v); if (!n) { setMsg('Valor inválido.'); return } p.p_valor = n }
     if (acao === 'percentual') { const n = lerValor(v); if (n === null) { setMsg('Percentual inválido.'); return } p.p_percentual = n }
@@ -194,7 +199,7 @@ function AjusteMassa({ ids, cats, total, limpar }: { ids: number[]; cats: Catego
     const { data, error } = await supabase.rpc('fn_ajuste_massa', p)
     if (error) { setMsg(error.message); return }
     setMsg(`${data} lançamentos ajustados.`); setV('')
-  }
+  }) }
   // exclusão em massa: vai para a lixeira (excluido_em), como a exclusão de um lançamento só
   const [excluindo, setExcluindo] = useState(false)
   const excluir = async () => {
@@ -219,9 +224,9 @@ function AjusteMassa({ ids, cats, total, limpar }: { ids: number[]; cats: Catego
       {acao === 'categoria' && <SelectCategoria cats={cats} value={v} onChange={setV} vazio="Escolha…" />}
       {acao === 'status' && <select value={v} onChange={(e) => setV(e.target.value)}><option value="">Escolha…</option>
         <option value="PREVISTO">Previsto</option><option value="REALIZADO">Realizado</option><option value="CONCILIADO">Conciliado</option></select>}
-      <button>Aplicar</button>
+      <button disabled={gravando || excluindo}>{gravando ? 'Aplicando…' : 'Aplicar'}</button>
       <button type="button" className="link" onClick={limpar}>Limpar seleção</button>
-      <button type="button" className="excluir" onClick={excluir} disabled={excluindo}>Excluir selecionados</button>
+      <button type="button" className="excluir" onClick={excluir} disabled={excluindo || gravando}>{excluindo ? 'Excluindo…' : 'Excluir selecionados'}</button>
       {msg && <span className="sub">{msg}</span>}
     </form>
   )
@@ -235,8 +240,9 @@ function Projecoes({ cats }: { cats: Categoria[] }) {
   const nomeCat = new Map(cats.map((c) => [c.id, c.nome]))
   // a janela de edição acompanha a projeção ao vivo (se ela sumir da lista, a janela fecha)
   const emEdicao = (recs.dados ?? []).find((r) => r.id === editando)
-  const criar = async (e: FormEvent) => {
-    e.preventDefault(); setMsg('')
+  const { gravando, gravar } = useGravando()
+  const criar = (e: FormEvent) => { e.preventDefault(); gravar(async () => {
+    setMsg('')
     const valor = lerValor(f.valor)
     if (!f.categoria || !valor) { setMsg('Preencha a linha e o valor.'); return }
     const parcelas = f.parcelas ? Number(f.parcelas) : 0
@@ -250,8 +256,8 @@ function Projecoes({ cats }: { cats: Categoria[] }) {
     const g = await supabase.rpc('fn_gerar_recorrencia', { p_id: data.id })
     if (g.error) { setMsg(g.error.message); return }
     setMsg(parcelas ? `Projeção criada: ${g.data} parcelas previstas${data.fim ? `, a última em ${dataBR(data.fim)}` : ''}.` : `Projeção criada: ${g.data} lançamentos previstos.`)
-    setF({ ...f, valor: '', descricao: '', parcelas: '' })
-  }
+    setF((x) => ({ ...x, valor: '', descricao: '', parcelas: '' }))
+  }) }
   return (
     <div className="bloco">
       <h3>Projeções recorrentes</h3>
@@ -265,7 +271,7 @@ function Projecoes({ cats }: { cats: Categoria[] }) {
         <label>Até (opcional)<input type="date" value={f.parcelas ? '' : f.fim} disabled={Boolean(f.parcelas)} title={f.parcelas ? 'Com parcelas, a data final é calculada' : undefined}
           onChange={(e) => setF({ ...f, fim: e.target.value })} /></label>
         <label>Descrição<input value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} /></label>
-        <button>Criar projeção</button>
+        <button disabled={gravando}>{gravando ? 'Criando…' : 'Criar projeção'}</button>
       </form>
       {msg && <p className="sub">{msg}</p>}
       {(recs.dados ?? []).length > 0 && (
@@ -342,7 +348,7 @@ function JanelaProjecao({ rec, cats, fechar, avisar }: { rec: Recorrencia; cats:
             onChange={(e) => setF({ ...f, fim: e.target.value })} /></label>
           <label>Descrição<input value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} /></label>
           {msg && <p className="aviso">{msg}</p>}
-          <div className="acoes"><button disabled={gravando || mudouNoMeio}>{gravando ? 'Gravando…' : 'Salvar em todas as previstas'}</button></div>
+          <div className="acoes"><button disabled={gravando || mudouNoMeio}>{gravando ? 'Salvando…' : 'Salvar em todas as previstas'}</button></div>
         </form>
       </div>
     </div>

@@ -2,6 +2,8 @@
 // janelas do mesmo navegador compartilham, e cada gravação avisa a outra janela pelo BroadcastChannel,
 // fazendo o papel do Realtime do Supabase. Usado só por vite.config.teste.ts.
 type Linha = Record<string, unknown> & { id: number }
+// tempo de resposta do "servidor" (ms); o teste salvar-rapido.mjs aumenta para simular a internet
+const atraso = () => Number(localStorage.getItem('sim_atraso') ?? 20)
 // espaços: sem nada gravado, existe só a Business (1); linha sem espaco_id é da Business (testes antigos)
 const COM_ESPACO = new Set(['contas', 'clientes', 'fornecedores', 'categorias', 'recorrencias', 'lancamentos', 'extrato_linhas'])
 const ler = (t: string): Linha[] => {
@@ -112,7 +114,7 @@ class Consulta implements PromiseLike<{ data: unknown; error: null | { message: 
     return { data: this.umSo ? r[0] : r, error: null }
   }
   then<A, B>(ok?: ((v: { data: unknown; error: null }) => A | PromiseLike<A>) | null, falha?: ((e: unknown) => B | PromiseLike<B>) | null) {
-    return new Promise<{ data: unknown; error: null }>((res) => setTimeout(() => res(this.executar() as { data: unknown; error: null }), 20)).then(ok, falha)
+    return new Promise<{ data: unknown; error: null }>((res) => setTimeout(() => res(this.executar() as { data: unknown; error: null }), atraso())).then(ok, falha)
   }
 }
 
@@ -159,7 +161,7 @@ function rpc(nome: string, p: Record<string, unknown>) {
         excluido_em: p.p_excluir ? new Date().toISOString() : l.excluido_em, versao: Number(l.versao) + 1 }
     }))
     avisar('lancamentos')
-    return new Promise((res) => setTimeout(() => res({ data: n, error: null }), 20))
+    return new Promise((res) => setTimeout(() => res({ data: n, error: null }), atraso()))
   }
   if (nome === 'fn_gerar_recorrencia') return Promise.resolve({ data: aplicarRecorrencia(Number(p.p_id)).criadas, error: null })
   if (nome === 'fn_editar_recorrencia') {
@@ -178,7 +180,7 @@ function rpc(nome: string, p: Record<string, unknown>) {
     const novo = herdarEspaco('recorrencias', { ...r, categoria_id: p.p_categoria, valor: p.p_valor, dia: p.p_dia, inicio,
       fim: p.p_parcelas ? null : fim, parcelas: p.p_parcelas ?? null, descricao: String(p.p_descricao ?? '').trim() || null, versao: Number(r.versao ?? 1) + 1 }) as Linha
     gravar('recorrencias', rs.map((x) => x.id === r.id ? novo : x)); avisar('recorrencias')
-    return new Promise((res) => setTimeout(() => res({ data: aplicarRecorrencia(r.id), error: null }), 20))
+    return new Promise((res) => setTimeout(() => res({ data: aplicarRecorrencia(r.id), error: null }), atraso()))
   }
   if (nome === 'fn_saldo_banco') {
     // igual ao SQL 0005: saldo informado + extrato até o dia − extrato até o dia informado
