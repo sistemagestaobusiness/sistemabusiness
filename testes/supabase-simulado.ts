@@ -118,6 +118,36 @@ class Consulta implements PromiseLike<{ data: unknown; error: null | { message: 
   }
 }
 
+// como o SQL 0009: transferência conciliada numa linha de sim_espelhos vira entrada no outro espaço (mesma data),
+// usando um previsto do mesmo valor até 7 dias de distância; desconciliou/excluiu → lixeira (se ainda não conciliada lá)
+function sincronizarEspelhos() {
+  const espelhos = ler('espelhos'); if (!espelhos.length) return
+  const ex = ler('extrato_linhas'); let ls = ler('lancamentos'); let id = proximoId('lancamentos')
+  const conta = new Map(ler('categorias').map((c) => [c.id, c.espaco_id]))
+  const dias = (a: unknown, b: unknown) => Math.abs(Date.parse(String(a)) - Date.parse(String(b))) / 86_400_000
+  for (const o of ls.filter((l) => !l.espelho_de)) {
+    const x = espelhos.find((e) => e.categoria_origem_id === o.categoria_id)
+    const e = ex.find((e) => e.lancamento_id === o.id || e.id === o.extrato_linha_id)
+    const vale = !!x && !o.excluido_em && o.status === 'CONCILIADO' && !!e && Number(e.valor) < 0 && /pix|transf|\bted\b|\bdoc\b/i.test(String(e.descricao ?? ''))
+    const m = ls.find((l) => l.espelho_de === o.id)
+    if (!vale) {
+      if (m) ls = ls.map((l) => l === m ? { ...l, espelho_de: null, excluido_em: !m.excluido_em && m.status !== 'CONCILIADO' ? new Date().toISOString() : m.excluido_em } : l)
+      continue
+    }
+    if (m) {
+      if (!m.excluido_em && m.status !== 'CONCILIADO') ls = ls.map((l) => l === m ? { ...l, data: o.data, valor: o.valor } : l)
+      continue
+    }
+    const desc = 'Business: ' + (e!.descricao ?? o.descricao ?? 'transferência')
+    const prev = ls.filter((l) => l.categoria_id === x!.categoria_destino_id && l.status === 'PREVISTO' && !l.excluido_em && !l.espelho_de
+      && Number(l.valor) === Number(o.valor) && dias(l.data, o.data) <= 7).sort((a, b) => dias(a.data, o.data) - dias(b.data, o.data))[0]
+    if (prev) ls = ls.map((l) => l === prev ? { ...l, data: o.data, status: 'REALIZADO', espelho_de: o.id, conta_id: x!.conta_destino_id, descricao: (l.descricao ? l.descricao + ' · ' : '') + desc, versao: Number(l.versao) + 1 } : l)
+    else ls.push({ id: id++, data: o.data, valor: o.valor, categoria_id: x!.categoria_destino_id, conta_id: x!.conta_destino_id, descricao: desc,
+      status: 'REALIZADO', espelho_de: o.id, espaco_id: conta.get(x!.categoria_destino_id as number) ?? 1, versao: 1, excluido_em: null, recorrencia_id: null })
+  }
+  gravar('lancamentos', ls)
+}
+
 function rpc(nome: string, p: Record<string, unknown>) {
   if (nome === 'fn_saldo_ate') {
     const tipo = new Map(ler('categorias').map((c) => [c.id, c.tipo]))
@@ -132,6 +162,7 @@ function rpc(nome: string, p: Record<string, unknown>) {
     gravar('lancamentos', ler('lancamentos').map((l) => l.id === p.p_lancamento
       ? { ...l, data: e.data, valor: Math.abs(Number(e.valor)), status: 'CONCILIADO', versao: Number(l.versao) + 1 } : l))
     gravar('extrato_linhas', ex.map((x) => x.id === p.p_linha ? { ...x, lancamento_id: p.p_lancamento } : x))
+    sincronizarEspelhos()
     avisar('lancamentos'); avisar('extrato_linhas')
   }
   if (nome === 'fn_conciliar_dividido') {
@@ -146,8 +177,19 @@ function rpc(nome: string, p: Record<string, unknown>) {
     }
     gravar('lancamentos', ls)
     gravar('extrato_linhas', ex.map((y) => y.id === p.p_linha ? { ...y, dividida: true } : y))
+    sincronizarEspelhos()
     avisar('lancamentos'); avisar('extrato_linhas')
     return Promise.resolve({ data: partes.length, error: null })
+  }
+  if (nome === 'fn_desconciliar') {
+    // como o SQL 0003: os lançamentos continuam, voltam a ser realizado e soltam do extrato
+    const ex = ler('extrato_linhas'), e = ex.find((x) => x.id === p.p_linha)
+    gravar('lancamentos', ler('lancamentos').map((l) => (e && l.id === e.lancamento_id) || l.extrato_linha_id === p.p_linha
+      ? { ...l, status: 'REALIZADO', extrato_linha_id: null, versao: Number(l.versao) + 1 } : l))
+    gravar('extrato_linhas', ex.map((x) => x.id === p.p_linha ? { ...x, lancamento_id: null, dividida: false } : x))
+    sincronizarEspelhos()
+    avisar('lancamentos'); avisar('extrato_linhas')
+    return Promise.resolve({ data: null, error: null })
   }
   if (nome === 'fn_ajuste_massa') {
     // como o SQL 0001: só os não excluídos; p_excluir manda para a lixeira
@@ -160,6 +202,7 @@ function rpc(nome: string, p: Record<string, unknown>) {
         categoria_id: p.p_categoria ?? l.categoria_id, status: p.p_status ?? l.status,
         excluido_em: p.p_excluir ? new Date().toISOString() : l.excluido_em, versao: Number(l.versao) + 1 }
     }))
+    sincronizarEspelhos()
     avisar('lancamentos')
     return new Promise((res) => setTimeout(() => res({ data: n, error: null }), atraso()))
   }
