@@ -4,6 +4,7 @@ import { useAoVivo } from '../lib/vivo'
 import { espacoId } from '../lib/espaco'
 import { dataBR, isoDia, lerValor, moeda } from '../lib/formato'
 import { decodificar, lerOfx, normalizar } from '../lib/ofx'
+import { itensDoPdf, lerMercadoPago } from '../lib/extratoPdf'
 import { dados, todas, type Categoria, type Conta, type Lancamento, type LinhaExtrato } from '../lib/tipos'
 import { JanelaLancamento, SelectCategoria } from './Lancamentos'
 
@@ -87,8 +88,11 @@ export function Conciliacao() {
   const importar = async (arquivo: File) => {
     setMsg('Lendo o arquivo…')
     try {
-      const { movimentos, ate } = lerOfx(decodificar(await arquivo.arrayBuffer()))
-      if (!movimentos.length) { setMsg('Não achei movimentos nesse arquivo. Confira se é o OFX do extrato.'); return }
+      const bytes = await arquivo.arrayBuffer()
+      const ehPdf = new TextDecoder().decode(bytes.slice(0, 5)) === '%PDF-'
+      const pdf = ehPdf ? lerMercadoPago(await itensDoPdf(bytes)) : null
+      const { movimentos, ate } = pdf ?? lerOfx(decodificar(bytes))
+      if (!movimentos.length) { setMsg(`Não achei movimentos nesse arquivo. Confira se é o ${ehPdf ? 'PDF do extrato de conta do Mercado Pago' : 'OFX do extrato'}.`); return }
       const antes = new Set((linhas.dados ?? []).filter((l) => String(l.conta_id) === conta).map((l) => l.fitid))
       const noPeriodo = movimentos.filter((m) => !desde || m.data >= desde)
       const novos = noPeriodo.filter((m) => !antes.has(m.fitid)).map((m) => ({ ...m, conta_id: Number(conta) }))
@@ -96,9 +100,16 @@ export function Conciliacao() {
         const { error } = await supabase.from('extrato_linhas').upsert(novos.slice(i, i + 500) as never, { onConflict: 'conta_id,fitid', ignoreDuplicates: true })
         if (error) { setMsg(error.message); return }
       }
+      // o PDF traz o saldo do fim do período: vira o "saldo no app do banco" se for mais novo que o informado
+      const c = (contas.dados ?? []).find((x) => String(x.id) === conta)
+      let saldoMsg = ''
+      if (pdf?.ate && pdf.saldoFinal !== null && c && (!c.saldo_banco_em || c.saldo_banco_em <= pdf.ate)) {
+        const { error } = await supabase.from('contas').update({ saldo_banco: pdf.saldoFinal, saldo_banco_em: pdf.ate } as never).eq('id', c.id)
+        saldoMsg = error ? ` Não gravei o saldo: ${error.message}` : ` Saldo do banco: ${moeda(pdf.saldoFinal)} no fim de ${dataBR(pdf.ate)}.`
+      }
       const fora = movimentos.length - noPeriodo.length
       setMsg(`${movimentos.length} movimentos no arquivo${ate ? ` (até ${dataBR(ate)})` : ''}: ${novos.length} novos, ${noPeriodo.length - novos.length} já estavam no sistema`
-        + (fora ? `, ${fora} antes de ${dataBR(desde)} deixados de fora (já conciliados na planilha).` : '.'))
+        + (fora ? `, ${fora} antes de ${dataBR(desde)} deixados de fora (já conciliados na planilha).` : '.') + saldoMsg)
     } catch (e) { setMsg(`Não consegui ler o arquivo: ${e instanceof Error ? e.message : e}`) }
   }
   const conciliar = async (linha: number, lanc: number) => {
@@ -122,7 +133,7 @@ export function Conciliacao() {
         <label>Conta<select value={conta} onChange={(e) => setContaId(e.target.value)}>
           {(contas.dados ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
         <label>Importar a partir de<input type="date" value={desde} onChange={(e) => setAPartirDe(e.target.value)} /></label>
-        <label>Extrato OFX<input type="file" accept=".ofx,.OFX" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
+        <label>Extrato (OFX ou PDF)<input type="file" accept=".ofx,.OFX,.pdf,.PDF" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
         {certeiras.length > 0 && <button className="primario" disabled={conciliandoTodas} onClick={conciliarTodas}>Conciliar as {certeiras.length} sugestões certeiras</button>}
       </div>
       {contas.dados?.find((c) => String(c.id) === conta) && <SaldoBanco conta={contas.dados.find((c) => String(c.id) === conta)!} />}
@@ -139,7 +150,7 @@ export function Conciliacao() {
                 abertos={(lancs.dados ?? []).filter((x) => !ligados.has(x.id) && x.status !== 'CONCILIADO' && DIAS(x.data, l.data) <= 10 && (tipo.get(x.categoria_id)?.tipo === 'ENTRADA') === (l.valor > 0))}
                 sugestaoCat={l.descricao ? historico.get(normalizar(l.descricao)) : undefined} conciliar={conciliar} erro={setMsg} />
             ))}
-            {linhas.dados && pend.length === 0 && <tr><td colSpan={4} className="sub">Nada pendente. Suba um extrato OFX para conciliar.</td></tr>}
+            {linhas.dados && pend.length === 0 && <tr><td colSpan={4} className="sub">Nada pendente. Suba um extrato (OFX ou PDF) para conciliar.</td></tr>}
           </tbody>
         </table>
       </div>

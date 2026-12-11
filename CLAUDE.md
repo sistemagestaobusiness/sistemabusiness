@@ -32,8 +32,11 @@ React + TypeScript (Vite) nas telas, Supabase (org "Sistema Business", conta con
 ## Testar antes de entregar
 - `npm run build` e `npx oxlint`.
 - Duas janelas (obrigatório): `npx vite build -c vite.config.teste.ts && node testes/duas-janelas.mjs`. Usa um Supabase simulado (`testes/supabase-simulado.ts`) em que as duas janelas dividem os dados e se avisam como o Realtime.
-- Senha, Lançamentos, Conciliação dividida, Saldo no banco, Espaços, Telas ao vivo, Projeções, Linhas do fluxo, Botão Salvar, Transferência para o pessoal e Conciliar realizado: `node testes/senha.mjs`, `node testes/lancamentos.mjs`, `node testes/dividir.mjs`, `node testes/saldo-banco.mjs`, `node testes/espacos.mjs`, `node testes/ao-vivo-telas.mjs`, `node testes/projecoes.mjs`, `node testes/linhas.mjs`, `node testes/salvar-rapido.mjs` `node testes/transferencia-pessoal.mjs`, `node testes/conciliar-realizado.mjs` e `node testes/linha-par.mjs` (depois do mesmo build de teste).
+- Senha, Lançamentos, Conciliação dividida, Saldo no banco, Espaços, Telas ao vivo, Projeções, Linhas do fluxo, Botão Salvar, Transferência para o pessoal e Conciliar realizado: `node testes/senha.mjs`, `node testes/lancamentos.mjs`, `node testes/dividir.mjs`, `node testes/saldo-banco.mjs`, `node testes/espacos.mjs`, `node testes/ao-vivo-telas.mjs`, `node testes/projecoes.mjs`, `node testes/linhas.mjs`, `node testes/salvar-rapido.mjs` `node testes/transferencia-pessoal.mjs`, `node testes/conciliar-realizado.mjs` `node testes/linha-par.mjs` e `node testes/extrato-pdf.mjs` (depois do mesmo build de teste).
 - Banco: rodar as migrações num Postgres local com stub de `auth` e testar as regras de acesso.
+
+## Extrato em PDF (Mercado Pago)
+O Mercado Pago não dá OFX da conta pessoal: a Conciliação aceita o PDF "Extrato de conta" (`src/lib/extratoPdf.ts`, pdf.js carregado só quando sobe um PDF). fitid = ID da operação; a soma saldo inicial + valores tem de bater com o saldo de cada linha, senão recusa; o saldo final vira o saldo no app do banco. Nunca versionar PDF real (tem nomes): o teste gera um PDF fictício.
 
 ## Importação da planilha
 `python3 -I scripts/importar_planilha.py PLANILHA.xlsx SAIDA.sql --realizado-ate AAAA-MM-DD` gera o SQL e confere o saldo de cada mês com a linha Saldo da planilha. A saída tem nomes de clientes: nunca versionar (está no .gitignore).
