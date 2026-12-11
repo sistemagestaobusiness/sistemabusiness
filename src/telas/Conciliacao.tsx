@@ -1,12 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
-import { useGravando } from '../lib/gravando'
 import { supabase } from '../lib/supabase'
 import { useAoVivo } from '../lib/vivo'
 import { espacoId } from '../lib/espaco'
 import { dataBR, isoDia, lerValor, moeda } from '../lib/formato'
 import { decodificar, lerOfx, normalizar } from '../lib/ofx'
 import { dados, todas, type Categoria, type Conta, type Lancamento, type LinhaExtrato } from '../lib/tipos'
-import { SelectCategoria } from './Lancamentos'
+import { JanelaLancamento, SelectCategoria } from './Lancamentos'
 
 type LancExtrato = Lancamento & { conta_id: number | null; extrato_linha_id: number | null }
 
@@ -50,9 +49,8 @@ export function Conciliacao() {
   const fimExtrato = daConta.reduce<string>((m, l) => (l.data > m ? l.data : m), '')
   const semExtratoQ = useAoVivo(['lancamentos', 'extrato_linhas'], () => !inicioExtrato ? Promise.resolve([] as LancExtrato[]) : todas<LancExtrato>((a, b) =>
     supabase.from('lancamentos').select('id,data,valor,categoria_id,conta_id,descricao,status,versao,recorrencia_id,extrato_linha_id').eq('espaco_id', espacoId()).is('excluido_em', null)
-      .in('status', ['REALIZADO', 'CONCILIADO']).is('extrato_linha_id', null).gte('data', inicioExtrato).lte('data', fimExtrato)
+      .is('extrato_linha_id', null).gte('data', inicioExtrato).lte('data', fimExtrato)
       .order('data').order('id').range(a, b)), [inicioExtrato, fimExtrato])
-  const semExtrato = (semExtratoQ.dados ?? []).filter((x) => !ligados.has(x.id) && (!x.conta_id || String(x.conta_id) === conta))
 
   // aprendizado: descrição do extrato já conciliada antes -> linha do fluxo usada
   const historico = new Map<string, number>()
@@ -80,6 +78,10 @@ export function Conciliacao() {
     return s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linhas.dados, lancs.dados, tipo, ligados])
+  // lançamento (inclusive previsto) no período do extrato desta conta que nenhuma linha do extrato confirma;
+  // o que já aparece como opção numa linha pendente fica lá em cima ("tem lançamento em aberto")
+  const emLinhaPendente = new Set([...sugestoes.values()].flat().map((x) => x.id))
+  const semExtrato = (semExtratoQ.dados ?? []).filter((x) => !ligados.has(x.id) && !emLinhaPendente.has(x.id) && (!x.conta_id || String(x.conta_id) === conta))
   const certeiras = pend.filter((l) => { const c = sugestoes.get(l.id) ?? []; return c.length === 1 && DIAS(c[0].data, l.data) <= 3 })
 
   const importar = async (arquivo: File) => {
@@ -142,7 +144,7 @@ export function Conciliacao() {
         </table>
       </div>
 
-      {semExtrato.length > 0 && <SemExtrato lista={semExtrato} tipo={tipo} erro={setMsg} />}
+      {semExtrato.length > 0 && <SemExtrato lista={semExtrato} tipo={tipo} cats={cats.dados ?? []} />}
 
       <label className="check" style={{ marginTop: 12 }}><input type="checkbox" checked={verFeitas} onChange={(e) => setVerFeitas(e.target.checked)} /> ver conciliadas e ignoradas</label>
       {verFeitas && (
@@ -241,6 +243,7 @@ function LinhaPendente({ linha, cands, cats, tipo, abertos, sugestaoCat, concili
       <td className="sub">{linha.descricao}</td>
       <td className={`num ${entrada ? '' : 'neg'}`}>{moeda(linha.valor)}</td>
       <td>
+        <div className={`falta ${cands.length ? 'abrir' : 'criar'}`}>{cands.length ? 'tem lançamento em aberto: conciliar' : 'falta criar o lançamento'}</div>
         {cands.slice(0, 3).map((c) => (
           <div key={c.id} className="cand">
             <button className="link" disabled={ocupado} onClick={() => conciliarCom(c.id)}>conciliar com</button>
@@ -327,37 +330,33 @@ function Dividir({ linha, opcoes, abertos, tipo, erro, fechar }: {
   )
 }
 
-// O contrário da lista de cima: está realizado/conciliado no sistema, dentro do período do extrato importado,
-// mas nenhuma linha do extrato bate com ele. Ou o banco ainda não mostrou, ou foi marcado realizado sem ter acontecido.
-function SemExtrato({ lista, tipo, erro }: { lista: LancExtrato[]; tipo: Map<number, Categoria>; erro: (m: string) => void }) {
+// O contrário da lista de cima: lançamento criado no sistema, dentro do período do extrato importado, que nenhuma
+// linha do extrato confirma. Previsto vencido conta no saldo do fluxo como se tivesse acontecido: por isso aparece aqui
+// (pedido de 10/12/2026: diferença de 500,00 em 02/10 sem nada na Conciliação).
+function SemExtrato({ lista, tipo, cats }: { lista: LancExtrato[]; tipo: Map<number, Categoria>; cats: Categoria[] }) {
+  const [aberto, setAberto] = useState<LancExtrato | null>(null)
   return (
     <>
-      <h3 style={{ marginTop: 20 }}>No sistema, mas não no extrato ({lista.length})</h3>
-      <p className="sub">Realizados ou conciliados no período do extrato importado que nenhuma linha do extrato confirma. Quando o banco mostrar, eles se ligam sozinhos.</p>
+      <h3 style={{ marginTop: 20 }}>Lançamentos que o extrato não mostra ({lista.length})</h3>
+      <p className="sub">Estão no sistema, no período do extrato importado, e nenhuma linha do extrato confirma. Contam no saldo do fluxo. Se não aconteceu nesta conta, abra e exclua ou mude a data; se o banco mostrar depois, eles se ligam sozinhos.</p>
       <div className="tabela">
         <table>
-          <thead><tr><th>Data</th><th>Linha do fluxo</th><th>Descrição</th><th className="num">Valor</th><th>Situação</th><th></th></tr></thead>
-          <tbody>{lista.map((l) => <LinhaSemExtrato key={l.id} l={l} tipo={tipo} erro={erro} />)}</tbody>
+          <thead><tr><th>Data</th><th>Linha do fluxo</th><th>Descrição</th><th className="num">Valor</th><th>O que falta</th><th></th></tr></thead>
+          <tbody>{lista.map((l) => {
+            const saida = tipo.get(l.categoria_id)?.tipo === 'SAIDA'
+            return (
+              <tr key={l.id} className="clicavel" onClick={() => setAberto(l)} title="Clique para editar ou excluir">
+                <td>{dataBR(l.data)}</td><td>{tipo.get(l.categoria_id)?.nome}</td><td className="sub">{l.descricao}</td>
+                <td className={`num ${saida ? 'neg' : ''}`}>{moeda((saida ? -1 : 1) * Number(l.valor))}</td>
+                <td><span className={`status s-${l.status.toLowerCase()}`}>{l.status.toLowerCase()}</span>{' '}
+                  <span className="sub">{l.status === 'PREVISTO' ? 'em aberto e o banco não mostrou' : 'marcado como pago e o banco não mostrou'}</span></td>
+                <td><button className="link">abrir</button></td>
+              </tr>
+            )
+          })}</tbody>
         </table>
       </div>
+      {aberto && <JanelaLancamento key={aberto.id} original={aberto} cats={cats} fechar={() => setAberto(null)} />}
     </>
-  )
-}
-
-function LinhaSemExtrato({ l, tipo, erro }: { l: LancExtrato; tipo: Map<number, Categoria>; erro: (m: string) => void }) {
-  const { gravando, gravar } = useGravando()
-  const saida = tipo.get(l.categoria_id)?.tipo === 'SAIDA'
-  const voltar = () => gravar(async () => {
-    const { data, error } = await supabase.from('lancamentos').update({ status: 'PREVISTO' } as never).eq('id', l.id).eq('versao', l.versao).select('id')
-    if (error) erro(error.message)
-    else if (!(data as unknown[]).length) erro('Esse lançamento foi alterado por outra pessoa. Confira e tente de novo.')
-  })
-  return (
-    <tr>
-      <td>{dataBR(l.data)}</td><td>{tipo.get(l.categoria_id)?.nome}</td><td className="sub">{l.descricao}</td>
-      <td className={`num ${saida ? 'neg' : ''}`}>{moeda((saida ? -1 : 1) * Number(l.valor))}</td>
-      <td><span className={`status s-${l.status.toLowerCase()}`}>{l.status.toLowerCase()}</span></td>
-      <td><button className="link" disabled={gravando} onClick={voltar} title="Não aconteceu ainda: volta a ser previsto">{gravando ? 'Salvando…' : 'voltar a previsto'}</button></td>
-    </tr>
   )
 }

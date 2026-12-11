@@ -104,7 +104,7 @@ export function Lancamentos() {
 
 // Lançamento novo ou edição de um da lista: data, linha, valor, descrição e situação.
 // Grava com a versão de quando abriu: se alguém mudou no meio, avisa em vez de sobrescrever.
-function JanelaLancamento({ original, cats, fechar }: { original: Lancamento | null; cats: Categoria[]; fechar: () => void }) {
+export function JanelaLancamento({ original, cats, fechar }: { original: Lancamento | null; cats: Categoria[]; fechar: () => void }) {
   const fundo = useFundo(fechar)
   const hojeIso = isoDia(new Date())
   const [data, setData] = useState(original?.data ?? hojeIso)

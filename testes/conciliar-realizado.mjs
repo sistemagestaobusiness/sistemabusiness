@@ -30,7 +30,8 @@ try {
       lancamentos: [
         L(1, d0, 333.11, 1, 'luz parte 1', 'PREVISTO'),
         L(2, d1, 80, 2, 'transporte', 'PREVISTO'),
-        L(3, d0, 45.9, 3, 'mercado sem extrato', 'REALIZADO')],
+        L(3, d0, 45.9, 3, 'mercado sem extrato', 'REALIZADO'),
+        L(4, d1, 999, 3, 'previsto vencido', 'PREVISTO')],
       extrato_linhas: [
         { id: 1, conta_id: 1, fitid: 'e1', data: d0, valor: -333.11, descricao: 'Pagamento com Pix EDP', lancamento_id: null, ignorada: false, dividida: false },
         { id: 2, conta_id: 1, fitid: 'e2', data: d0, valor: -80, descricao: 'Pagamento Newcarespaco', lancamento_id: null, ignorada: false, dividida: false },
@@ -42,8 +43,12 @@ try {
   await b.goto(base + '#conciliacao')
   await b.locator('text=Pagamento com Pix EDP').waitFor()
   ok(await b.locator('tr', { hasText: 'Pagamento com Pix EDP' }).count() === 1, 'B: linha da luz pendente no começo')
-  ok(await b.locator('h3', { hasText: 'No sistema, mas não no extrato' }).count() === 1
-    && await b.locator('tr', { hasText: 'mercado sem extrato' }).count() === 1, 'B: realizado que o extrato não mostra aparece em "No sistema, mas não no extrato"')
+  ok(await b.locator('h3', { hasText: 'Lançamentos que o extrato não mostra' }).count() === 1
+    && (await b.locator('tr', { hasText: 'mercado sem extrato' }).textContent()).includes('marcado como pago e o banco não mostrou'), 'B: realizado que o extrato não mostra aparece embaixo')
+  ok((await b.locator('tr', { hasText: 'previsto vencido' }).textContent()).includes('em aberto e o banco não mostrou'), 'B: previsto no período do extrato que o banco não mostrou também aparece')
+  ok((await b.locator('tr', { hasText: 'Pagamento com Pix EDP' }).textContent()).includes('tem lançamento em aberto: conciliar'), 'B: linha do extrato com previsto diz "tem lançamento em aberto: conciliar"')
+  ok((await b.locator('tr', { hasText: 'Padaria' }).textContent()).includes('falta criar o lançamento'), 'B: linha do extrato sem lançamento diz "falta criar o lançamento"')
+  ok(await b.locator('tr', { hasText: 'luz parte 1' }).count() === 0, 'B: previsto que já é opção de uma linha do extrato não se repete embaixo')
 
   await b.screenshot({ path: 'testes/conciliar-realizado-antes.png' })
   // A marca a luz como realizado em Lançamentos → em B a linha some sozinha (ligada), sem duplicar
@@ -74,10 +79,12 @@ try {
   ok(await espera(b, () => ![...document.querySelectorAll('tr')].some((t) => t.textContent.includes('Padaria'))), 'B: lançamento novo realizado em A liga com o extrato e a linha sai')
   ok(await b.locator('text=Nada pendente').count() === 1, 'B: nada pendente')
 
-  // B: "voltar a previsto" no que não aparece no extrato → some da lista e A mostra previsto
-  await b.locator('tr', { hasText: 'mercado sem extrato' }).locator('button', { hasText: 'voltar a previsto' }).click()
-  ok(await espera(b, () => !document.body.innerText.includes('mercado sem extrato')), 'B: "voltar a previsto" tira da lista')
-  ok(await espera(a, () => [...document.querySelectorAll('tbody tr')].some((t) => t.textContent.includes('mercado sem extrato') && t.textContent.includes('previsto'))), 'A: o lançamento aparece como previsto na hora')
+  // B abre o que não aconteceu e exclui → some nas duas telas
+  b.on('dialog', (d) => d.accept())
+  await b.locator('tr', { hasText: 'mercado sem extrato' }).click()
+  await b.click('.janela >> text=Excluir')
+  ok(await espera(b, () => !document.body.innerText.includes('mercado sem extrato')), 'B: abrir e excluir tira da lista')
+  ok(await espera(a, () => !document.body.innerText.includes('mercado sem extrato')), 'A: some da tela de Lançamentos na hora')
   await b.screenshot({ path: 'testes/conciliar-realizado.png' })
 } catch (e) { falhas.push(String(e)); console.log('✗ ' + e) } finally { await browser.close(); srv.kill() }
 console.log(falhas.length ? `\n${falhas.length} falha(s)` : '\nTudo certo.')
