@@ -89,7 +89,7 @@ class Consulta implements PromiseLike<{ data: unknown; error: null | { message: 
     const chave = (l: Record<string, unknown>) => `${l.conta_id}|${l.fitid}`
     const ja = new Set(ls.map(chave))
     const novos = vs.filter((v) => !ja.has(chave(v))).map((v) => herdarEspaco(this.tabela, { id: id++, lancamento_id: null, ignorada: false, ...v }) as Linha)
-    gravar(this.tabela, [...ls, ...novos]); avisar(this.tabela)
+    gravar(this.tabela, [...ls, ...novos]); avisar(this.tabela); depoisDeGravar(this.tabela)
     return Promise.resolve({ data: null, error: null })
   }
   single() { this.umSo = true; return this }
@@ -99,13 +99,13 @@ class Consulta implements PromiseLike<{ data: unknown; error: null | { message: 
     let ls = ler(this.tabela)
     if (this.op === 'insert') {
       const n = herdarEspaco(this.tabela, { id: proximoId(this.tabela), versao: 1, excluido_em: null, recorrencia_id: null, arquivada: false, ...this.valores }) as Linha
-      gravar(this.tabela, [...ls, n]); avisar(this.tabela)
+      gravar(this.tabela, [...ls, n]); avisar(this.tabela); depoisDeGravar(this.tabela)
       return { data: this.umSo ? n : [n], error: null }
     }
     if (this.op === 'update') {
       const alvo = ls.filter((l) => this.filtros.every((f) => f(l)))
       ls = ls.map((l) => alvo.includes(l) ? herdarEspaco(this.tabela, { ...l, ...this.valores, versao: Number(l.versao ?? 1) + 1 }) as Linha : l)
-      gravar(this.tabela, ls); if (alvo.length) avisar(this.tabela)
+      gravar(this.tabela, ls); if (alvo.length) { avisar(this.tabela); depoisDeGravar(this.tabela) }
       return { data: alvo.map((l) => ({ id: l.id })), error: null }
     }
     let r = ls.filter((l) => this.filtros.every((f) => f(l)))
@@ -148,6 +148,37 @@ function sincronizarEspelhos() {
   gravar('lancamentos', ls)
 }
 
+// como o SQL 0010: lançamento REALIZADO/CONCILIADO sem extrato liga sozinho à linha do extrato quando o par é único
+// dos dois lados (mesmo valor, mesmo tipo, mesma conta ou sem conta, até 3 dias)
+function autoConciliar() {
+  const tipo = new Map(ler('categorias').map((c) => [c.id, c.tipo]))
+  for (let volta = 0; volta < 50; volta++) {
+    const ex = ler('extrato_linhas'), ls = ler('lancamentos')
+    const ligados = new Set(ex.map((e) => e.lancamento_id).filter(Boolean))
+    const livres = ex.filter((e) => !e.lancamento_id && !e.dividida && !e.ignorada && e.conciliar_auto !== false)
+    const lancs = ls.filter((l) => !l.excluido_em && (l.status === 'REALIZADO' || l.status === 'CONCILIADO') && !l.extrato_linha_id && !ligados.has(l.id))
+    const par = (e: Linha, l: Linha) => l.espaco_id === e.espaco_id && (!l.conta_id || l.conta_id === e.conta_id) && Number(l.valor) === Math.abs(Number(e.valor))
+      && (tipo.get(l.categoria_id as number) === 'ENTRADA') === (Number(e.valor) > 0) && Math.abs(Date.parse(String(l.data)) - Date.parse(String(e.data))) <= 3 * 86_400_000
+    let feito = false
+    for (const e of [...livres].sort((a, b) => String(a.data).localeCompare(String(b.data)) || a.id - b.id)) {
+      const ps = lancs.filter((l) => par(e, l))
+      if (ps.length !== 1 || livres.filter((x) => par(x, ps[0])).length !== 1) continue
+      const l = ps[0]
+      gravar('lancamentos', ls.map((x) => x.id === l.id ? { ...x, data: e.data, valor: Math.abs(Number(e.valor)), status: 'CONCILIADO', conta_id: e.conta_id, versao: Number(x.versao) + 1 } : x))
+      gravar('extrato_linhas', ex.map((x) => x.id === e.id ? { ...x, lancamento_id: l.id } : x))
+      sincronizarEspelhos()
+      feito = true
+      break
+    }
+    if (!feito) return
+  }
+}
+const depoisDeGravar = (t: string) => {
+  if (t !== 'lancamentos' && t !== 'extrato_linhas') return
+  sincronizarEspelhos(); autoConciliar()
+  avisar('lancamentos'); avisar('extrato_linhas')
+}
+
 function rpc(nome: string, p: Record<string, unknown>) {
   if (nome === 'fn_saldo_ate') {
     const tipo = new Map(ler('categorias').map((c) => [c.id, c.tipo]))
@@ -186,7 +217,7 @@ function rpc(nome: string, p: Record<string, unknown>) {
     const ex = ler('extrato_linhas'), e = ex.find((x) => x.id === p.p_linha)
     gravar('lancamentos', ler('lancamentos').map((l) => (e && l.id === e.lancamento_id) || l.extrato_linha_id === p.p_linha
       ? { ...l, status: 'REALIZADO', extrato_linha_id: null, versao: Number(l.versao) + 1 } : l))
-    gravar('extrato_linhas', ex.map((x) => x.id === p.p_linha ? { ...x, lancamento_id: null, dividida: false } : x))
+    gravar('extrato_linhas', ex.map((x) => x.id === p.p_linha ? { ...x, lancamento_id: null, dividida: false, conciliar_auto: false } : x))
     sincronizarEspelhos()
     avisar('lancamentos'); avisar('extrato_linhas')
     return Promise.resolve({ data: null, error: null })

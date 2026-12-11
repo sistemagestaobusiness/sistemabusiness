@@ -25,12 +25,13 @@ React + TypeScript (Vite) nas telas, Supabase (org "Sistema Business", conta con
 - Tudo com RLS por espaço (acima) e papel na tabela `perfis`. Login só com e-mail e senha, sem 2FA (decisão do Alexandre, 08/11/2026), e saída após 30 min sem uso (`useInatividade`). Nada de `using (true)`, nada para `anon`.
 - Sem delete: lixeira por `excluido_em`. Auditoria por trigger em toda tabela.
 - Transferência para o pessoal (0009): `espelhos` (só o SQL Editor grava) liga uma linha de origem a uma entrada em outro espaço; lançamento CONCILIADO ligado a linha de extrato de Pix/TRANSF vira entrada REALIZADO lá (mesma data, usa previsto do mesmo valor ±7 dias), ligada por `lancamentos.espelho_de`. O simulado imita em `sincronizarEspelhos()`.
+- Realizado = conciliado (0010): lançamento REALIZADO/CONCILIADO sem extrato se liga sozinho à linha do extrato quando o par é único dos dois lados (valor, tipo, conta ou sem conta, ±3 dias), por gatilho deferred (não atrapalha o fn_conciliar). Desfazer marca `extrato_linhas.conciliar_auto = false`. Simulado: `autoConciliar()`.
 - Função nova: `set search_path = public`; `revoke execute ... from public, anon; grant ... to authenticated`.
 
 ## Testar antes de entregar
 - `npm run build` e `npx oxlint`.
 - Duas janelas (obrigatório): `npx vite build -c vite.config.teste.ts && node testes/duas-janelas.mjs`. Usa um Supabase simulado (`testes/supabase-simulado.ts`) em que as duas janelas dividem os dados e se avisam como o Realtime.
-- Senha, Lançamentos, Conciliação dividida, Saldo no banco, Espaços, Telas ao vivo, Projeções, Linhas do fluxo, Botão Salvar e Transferência para o pessoal: `node testes/senha.mjs`, `node testes/lancamentos.mjs`, `node testes/dividir.mjs`, `node testes/saldo-banco.mjs`, `node testes/espacos.mjs`, `node testes/ao-vivo-telas.mjs`, `node testes/projecoes.mjs`, `node testes/linhas.mjs`, `node testes/salvar-rapido.mjs` e `node testes/transferencia-pessoal.mjs` (depois do mesmo build de teste).
+- Senha, Lançamentos, Conciliação dividida, Saldo no banco, Espaços, Telas ao vivo, Projeções, Linhas do fluxo, Botão Salvar, Transferência para o pessoal e Conciliar realizado: `node testes/senha.mjs`, `node testes/lancamentos.mjs`, `node testes/dividir.mjs`, `node testes/saldo-banco.mjs`, `node testes/espacos.mjs`, `node testes/ao-vivo-telas.mjs`, `node testes/projecoes.mjs`, `node testes/linhas.mjs`, `node testes/salvar-rapido.mjs` `node testes/transferencia-pessoal.mjs` e `node testes/conciliar-realizado.mjs` (depois do mesmo build de teste).
 - Banco: rodar as migrações num Postgres local com stub de `auth` e testar as regras de acesso.
 
 ## Importação da planilha

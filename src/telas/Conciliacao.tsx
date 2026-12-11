@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { useGravando } from '../lib/gravando'
 import { supabase } from '../lib/supabase'
 import { useAoVivo } from '../lib/vivo'
 import { espacoId } from '../lib/espaco'
@@ -6,6 +7,8 @@ import { dataBR, isoDia, lerValor, moeda } from '../lib/formato'
 import { decodificar, lerOfx, normalizar } from '../lib/ofx'
 import { dados, todas, type Categoria, type Conta, type Lancamento, type LinhaExtrato } from '../lib/tipos'
 import { SelectCategoria } from './Lancamentos'
+
+type LancExtrato = Lancamento & { conta_id: number | null; extrato_linha_id: number | null }
 
 const DIAS = (a: string, b: string) => Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000)
 
@@ -33,14 +36,23 @@ export function Conciliacao() {
   const pend = (linhas.dados ?? []).filter((l) => !l.lancamento_id && !l.ignorada && !l.dividida)
   const menor = pend.reduce((m, l) => (l.data < m ? l.data : m), isoDia(new Date()))
   const maior = pend.reduce((m, l) => (l.data > m ? l.data : m), menor)
-  // candidatos: lançamentos ainda não conciliados perto das datas do extrato pendente
-  const lancs = useAoVivo(['lancamentos', 'extrato_linhas'], () => todas<Lancamento>((a, b) =>
-    supabase.from('lancamentos').select('id,data,valor,categoria_id,descricao,status,versao,recorrencia_id').eq('espaco_id', espacoId()).is('excluido_em', null)
-      .neq('status', 'CONCILIADO').gte('data', isoDia(new Date(Date.parse(menor) - 10 * 86_400_000))).lte('data', isoDia(new Date(Date.parse(maior) + 10 * 86_400_000)))
+  // candidatos: lançamentos ainda sem extrato perto das datas do extrato pendente. Entra também o que já foi marcado
+  // realizado/conciliado na tela de Lançamentos (pedido de 10/12/2026: senão o "criar" duplicava o lançamento)
+  const lancs = useAoVivo(['lancamentos', 'extrato_linhas'], () => todas<LancExtrato>((a, b) =>
+    supabase.from('lancamentos').select('id,data,valor,categoria_id,conta_id,descricao,status,versao,recorrencia_id,extrato_linha_id').eq('espaco_id', espacoId()).is('excluido_em', null)
+      .is('extrato_linha_id', null).gte('data', isoDia(new Date(Date.parse(menor) - 10 * 86_400_000))).lte('data', isoDia(new Date(Date.parse(maior) + 10 * 86_400_000)))
       .order('id').range(a, b)), [menor, maior])
 
   const tipo = useMemo(() => new Map((cats.dados ?? []).map((c) => [c.id, c])), [cats.dados])
   const ligados = useMemo(() => new Set((linhas.dados ?? []).map((l) => l.lancamento_id).filter(Boolean)), [linhas.dados])
+
+  // o contrário: realizado/conciliado no sistema, no período do extrato desta conta, que o extrato não mostra
+  const fimExtrato = daConta.reduce<string>((m, l) => (l.data > m ? l.data : m), '')
+  const semExtratoQ = useAoVivo(['lancamentos', 'extrato_linhas'], () => !inicioExtrato ? Promise.resolve([] as LancExtrato[]) : todas<LancExtrato>((a, b) =>
+    supabase.from('lancamentos').select('id,data,valor,categoria_id,conta_id,descricao,status,versao,recorrencia_id,extrato_linha_id').eq('espaco_id', espacoId()).is('excluido_em', null)
+      .in('status', ['REALIZADO', 'CONCILIADO']).is('extrato_linha_id', null).gte('data', inicioExtrato).lte('data', fimExtrato)
+      .order('data').order('id').range(a, b)), [inicioExtrato, fimExtrato])
+  const semExtrato = (semExtratoQ.dados ?? []).filter((x) => !ligados.has(x.id) && (!x.conta_id || String(x.conta_id) === conta))
 
   // aprendizado: descrição do extrato já conciliada antes -> linha do fluxo usada
   const historico = new Map<string, number>()
@@ -58,7 +70,7 @@ export function Conciliacao() {
     const s = new Map<number, Lancamento[]>()
     for (const l of [...pend].sort((a, b) => a.data.localeCompare(b.data))) {
       const entrada = l.valor > 0
-      const cands = (lancs.dados ?? []).filter((x) => !ligados.has(x.id) && !usados.has(x.id)
+      const cands = (lancs.dados ?? []).filter((x) => !ligados.has(x.id) && !usados.has(x.id) && (!x.conta_id || x.conta_id === l.conta_id)
         && (tipo.get(x.categoria_id)?.tipo === 'ENTRADA') === entrada
         && Math.abs(Number(x.valor) - Math.abs(l.valor)) < 0.01 && DIAS(x.data, l.data) <= 7)
         .sort((a, b) => DIAS(a.data, l.data) - DIAS(b.data, l.data))
@@ -122,13 +134,15 @@ export function Conciliacao() {
           <tbody>
             {pend.map((l) => (
               <LinhaPendente key={l.id} linha={l} cands={sugestoes.get(l.id) ?? []} cats={cats.dados ?? []} tipo={tipo}
-                abertos={(lancs.dados ?? []).filter((x) => !ligados.has(x.id) && DIAS(x.data, l.data) <= 10 && (tipo.get(x.categoria_id)?.tipo === 'ENTRADA') === (l.valor > 0))}
+                abertos={(lancs.dados ?? []).filter((x) => !ligados.has(x.id) && x.status !== 'CONCILIADO' && DIAS(x.data, l.data) <= 10 && (tipo.get(x.categoria_id)?.tipo === 'ENTRADA') === (l.valor > 0))}
                 sugestaoCat={l.descricao ? historico.get(normalizar(l.descricao)) : undefined} conciliar={conciliar} erro={setMsg} />
             ))}
             {linhas.dados && pend.length === 0 && <tr><td colSpan={4} className="sub">Nada pendente. Suba um extrato OFX para conciliar.</td></tr>}
           </tbody>
         </table>
       </div>
+
+      {semExtrato.length > 0 && <SemExtrato lista={semExtrato} tipo={tipo} erro={setMsg} />}
 
       <label className="check" style={{ marginTop: 12 }}><input type="checkbox" checked={verFeitas} onChange={(e) => setVerFeitas(e.target.checked)} /> ver conciliadas e ignoradas</label>
       {verFeitas && (
@@ -310,5 +324,40 @@ function Dividir({ linha, opcoes, abertos, tipo, erro, fechar }: {
         <button className="link" onClick={fechar}>cancelar</button>
       </div>
     </div>
+  )
+}
+
+// O contrário da lista de cima: está realizado/conciliado no sistema, dentro do período do extrato importado,
+// mas nenhuma linha do extrato bate com ele. Ou o banco ainda não mostrou, ou foi marcado realizado sem ter acontecido.
+function SemExtrato({ lista, tipo, erro }: { lista: LancExtrato[]; tipo: Map<number, Categoria>; erro: (m: string) => void }) {
+  return (
+    <>
+      <h3 style={{ marginTop: 20 }}>No sistema, mas não no extrato ({lista.length})</h3>
+      <p className="sub">Realizados ou conciliados no período do extrato importado que nenhuma linha do extrato confirma. Quando o banco mostrar, eles se ligam sozinhos.</p>
+      <div className="tabela">
+        <table>
+          <thead><tr><th>Data</th><th>Linha do fluxo</th><th>Descrição</th><th className="num">Valor</th><th>Situação</th><th></th></tr></thead>
+          <tbody>{lista.map((l) => <LinhaSemExtrato key={l.id} l={l} tipo={tipo} erro={erro} />)}</tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function LinhaSemExtrato({ l, tipo, erro }: { l: LancExtrato; tipo: Map<number, Categoria>; erro: (m: string) => void }) {
+  const { gravando, gravar } = useGravando()
+  const saida = tipo.get(l.categoria_id)?.tipo === 'SAIDA'
+  const voltar = () => gravar(async () => {
+    const { data, error } = await supabase.from('lancamentos').update({ status: 'PREVISTO' } as never).eq('id', l.id).eq('versao', l.versao).select('id')
+    if (error) erro(error.message)
+    else if (!(data as unknown[]).length) erro('Esse lançamento foi alterado por outra pessoa. Confira e tente de novo.')
+  })
+  return (
+    <tr>
+      <td>{dataBR(l.data)}</td><td>{tipo.get(l.categoria_id)?.nome}</td><td className="sub">{l.descricao}</td>
+      <td className={`num ${saida ? 'neg' : ''}`}>{moeda((saida ? -1 : 1) * Number(l.valor))}</td>
+      <td><span className={`status s-${l.status.toLowerCase()}`}>{l.status.toLowerCase()}</span></td>
+      <td><button className="link" disabled={gravando} onClick={voltar} title="Não aconteceu ainda: volta a ser previsto">{gravando ? 'Salvando…' : 'voltar a previsto'}</button></td>
+    </tr>
   )
 }
