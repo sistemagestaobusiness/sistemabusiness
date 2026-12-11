@@ -1,4 +1,4 @@
-export type Categoria = { id: number; nome: string; tipo: 'ENTRADA' | 'SAIDA'; secao: string; ordem: number; arquivada: boolean; cor: string | null; cliente_id: number | null }
+export type Categoria = { id: number; nome: string; tipo: 'ENTRADA' | 'SAIDA'; secao: string; ordem: number; arquivada: boolean; cor: string | null; cliente_id: number | null; sem_extrato?: boolean; par_categoria_id?: number | null }
 export type Status = 'PREVISTO' | 'REALIZADO' | 'CONCILIADO'
 export type Lancamento = { id: number; data: string; valor: number; categoria_id: number; descricao: string | null; status: Status; versao: number; recorrencia_id: number | null }
 export type Cliente = { id: number; nome: string; documento: string | null; contato: string | null; email: string | null; telefone: string | null; forma_cobranca: 'BOLETO' | 'TRANSFERENCIA' | 'PIX'; situacao: 'ATIVO' | 'ENCERRADO'; obs: string | null }

@@ -68,7 +68,7 @@ export function Conciliacao() {
     const s = new Map<number, Lancamento[]>()
     for (const l of [...pend].sort((a, b) => a.data.localeCompare(b.data))) {
       const entrada = l.valor > 0
-      const cands = (lancs.dados ?? []).filter((x) => !ligados.has(x.id) && !usados.has(x.id) && (!x.conta_id || x.conta_id === l.conta_id)
+      const cands = (lancs.dados ?? []).filter((x) => !ligados.has(x.id) && !usados.has(x.id) && !tipo.get(x.categoria_id)?.sem_extrato && (!x.conta_id || x.conta_id === l.conta_id)
         && (tipo.get(x.categoria_id)?.tipo === 'ENTRADA') === entrada
         && Math.abs(Number(x.valor) - Math.abs(l.valor)) < 0.01 && DIAS(x.data, l.data) <= 7)
         .sort((a, b) => DIAS(a.data, l.data) - DIAS(b.data, l.data))
@@ -81,7 +81,7 @@ export function Conciliacao() {
   // lançamento (inclusive previsto) no período do extrato desta conta que nenhuma linha do extrato confirma;
   // o que já aparece como opção numa linha pendente fica lá em cima ("tem lançamento em aberto")
   const emLinhaPendente = new Set([...sugestoes.values()].flat().map((x) => x.id))
-  const semExtrato = (semExtratoQ.dados ?? []).filter((x) => !ligados.has(x.id) && !emLinhaPendente.has(x.id) && (!x.conta_id || String(x.conta_id) === conta))
+  const semExtrato = (semExtratoQ.dados ?? []).filter((x) => !ligados.has(x.id) && !tipo.get(x.categoria_id)?.sem_extrato && !emLinhaPendente.has(x.id) && (!x.conta_id || String(x.conta_id) === conta))
   const certeiras = pend.filter((l) => { const c = sugestoes.get(l.id) ?? []; return c.length === 1 && DIAS(c[0].data, l.data) <= 3 })
 
   const importar = async (arquivo: File) => {
@@ -122,7 +122,7 @@ export function Conciliacao() {
         <label>Conta<select value={conta} onChange={(e) => setContaId(e.target.value)}>
           {(contas.dados ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
         <label>Importar a partir de<input type="date" value={desde} onChange={(e) => setAPartirDe(e.target.value)} /></label>
-        <label>Extrato OFX do C6<input type="file" accept=".ofx,.OFX" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
+        <label>Extrato OFX<input type="file" accept=".ofx,.OFX" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
         {certeiras.length > 0 && <button className="primario" disabled={conciliandoTodas} onClick={conciliarTodas}>Conciliar as {certeiras.length} sugestões certeiras</button>}
       </div>
       {contas.dados?.find((c) => String(c.id) === conta) && <SaldoBanco conta={contas.dados.find((c) => String(c.id) === conta)!} />}

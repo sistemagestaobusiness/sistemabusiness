@@ -156,11 +156,12 @@ function sincronizarEspelhos() {
 // dos dois lados (mesmo valor, mesmo tipo, mesma conta ou sem conta, até 3 dias)
 function autoConciliar() {
   const tipo = new Map(ler('categorias').map((c) => [c.id, c.tipo]))
+  const semExtrato = new Set(ler('categorias').filter((c) => c.sem_extrato).map((c) => c.id))
   for (let volta = 0; volta < 50; volta++) {
     const ex = ler('extrato_linhas'), ls = ler('lancamentos')
     const ligados = new Set(ex.map((e) => e.lancamento_id).filter(Boolean))
     const livres = ex.filter((e) => !e.lancamento_id && !e.dividida && !e.ignorada && e.conciliar_auto !== false)
-    const lancs = ls.filter((l) => !l.excluido_em && (l.status === 'REALIZADO' || l.status === 'CONCILIADO') && !l.extrato_linha_id && !ligados.has(l.id))
+    const lancs = ls.filter((l) => !l.excluido_em && !semExtrato.has(l.categoria_id as number) && (l.status === 'REALIZADO' || l.status === 'CONCILIADO') && !l.extrato_linha_id && !ligados.has(l.id))
     const par = (e: Linha, l: Linha) => l.espaco_id === e.espaco_id && (!l.conta_id || l.conta_id === e.conta_id) && Number(l.valor) === Math.abs(Number(e.valor))
       && (tipo.get(l.categoria_id as number) === 'ENTRADA') === (Number(e.valor) > 0) && Math.abs(Date.parse(String(l.data)) - Date.parse(String(e.data))) <= 3 * 86_400_000
     let feito = false
@@ -177,9 +178,25 @@ function autoConciliar() {
     if (!feito) return
   }
 }
+// como o SQL 0012: lançamento numa linha com par (ex.: entrada Cora) cria/acompanha o par (saída Cora)
+function sincronizarPares() {
+  const par = new Map(ler('categorias').filter((c) => c.par_categoria_id).map((c) => [c.id, c.par_categoria_id as number]))
+  let ls = ler('lancamentos'); let id = proximoId('lancamentos'); let mudou = false
+  for (const l of ls.filter((x) => !x.par_de)) {
+    const pc = par.get(l.categoria_id as number), p = ls.find((x) => x.par_de === l.id)
+    if (!pc || l.excluido_em) {
+      if (p && !p.excluido_em) { ls = ls.map((x) => x === p ? { ...x, excluido_em: new Date().toISOString() } : x); mudou = true }
+      continue
+    }
+    const v = { data: l.data, valor: l.valor, categoria_id: pc, status: l.status, excluido_em: null }
+    if (!p) { ls.push({ id: id++, ...v, conta_id: l.conta_id ?? null, descricao: l.descricao ?? 'par de lançamento', par_de: l.id, espaco_id: l.espaco_id, versao: 1, recorrencia_id: null }); mudou = true }
+    else if (Object.entries(v).some(([k, x]) => p[k] !== x)) { ls = ls.map((y) => y === p ? { ...y, ...v, versao: Number(y.versao) + 1 } : y); mudou = true }
+  }
+  if (mudou) gravar('lancamentos', ls)
+}
 const depoisDeGravar = (t: string) => {
   if (t !== 'lancamentos' && t !== 'extrato_linhas') return
-  sincronizarEspelhos(); autoConciliar()
+  sincronizarEspelhos(); sincronizarPares(); autoConciliar()
   avisar('lancamentos'); avisar('extrato_linhas')
 }
 
