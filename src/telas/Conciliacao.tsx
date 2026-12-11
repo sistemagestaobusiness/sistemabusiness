@@ -122,7 +122,7 @@ export function Conciliacao() {
         <label>Conta<select value={conta} onChange={(e) => setContaId(e.target.value)}>
           {(contas.dados ?? []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
         <label>Importar a partir de<input type="date" value={desde} onChange={(e) => setAPartirDe(e.target.value)} /></label>
-        <label>Extrato OFX<input type="file" accept=".ofx,.OFX" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
+        <label>Extrato OFX do C6<input type="file" accept=".ofx,.OFX" onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = '' }} /></label>
         {certeiras.length > 0 && <button className="primario" disabled={conciliandoTodas} onClick={conciliarTodas}>Conciliar as {certeiras.length} sugestões certeiras</button>}
       </div>
       {contas.dados?.find((c) => String(c.id) === conta) && <SaldoBanco conta={contas.dados.find((c) => String(c.id) === conta)!} />}
