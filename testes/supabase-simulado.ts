@@ -138,6 +138,10 @@ function sincronizarEspelhos() {
       if (!m.excluido_em && m.status !== 'CONCILIADO') ls = ls.map((l) => l === m ? { ...l, data: o.data, valor: o.valor } : l)
       continue
     }
+    // como o SQL 0011: já lançado à mão no pessoal (realizado/conciliado, mesmo valor, até 3 dias) → só liga
+    const man = ls.filter((l) => l.categoria_id === x!.categoria_destino_id && (l.status === 'REALIZADO' || l.status === 'CONCILIADO') && !l.excluido_em
+      && !l.espelho_de && Number(l.valor) === Number(o.valor) && dias(l.data, o.data) <= 3).sort((a, b) => dias(a.data, o.data) - dias(b.data, o.data))[0]
+    if (man) { ls = ls.map((l) => l === man ? { ...l, espelho_de: o.id } : l); continue }
     const desc = 'Business: ' + (e!.descricao ?? o.descricao ?? 'transferência')
     const prev = ls.filter((l) => l.categoria_id === x!.categoria_destino_id && l.status === 'PREVISTO' && !l.excluido_em && !l.espelho_de
       && Number(l.valor) === Number(o.valor) && dias(l.data, o.data) <= 7).sort((a, b) => dias(a.data, o.data) - dias(b.data, o.data))[0]
